@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>أَوْج | AWJ</title>
+<link href="https://fonts.googleapis.com/css2?family=Reem+Kufi:wght@500;700&family=Tajawal:wght@300;400;700&display=swap" rel="stylesheet">
+<style>
+:root{--gold:#d4af6a;--light:#f6e3b4;--line:rgba(212,175,106,.22);--muted:#9c968a}
+*{box-sizing:border-box}
+html{background:#08080a}
+body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% -10%,#2b2314,#08080a 60%) fixed;color:#f3efe6;font-family:Tajawal,Tahoma,sans-serif;padding:48px 16px}
+main{max-width:680px;margin:auto}
+header{text-align:center;margin-bottom:36px}
+.logo{font:700 72px/1.3 'Reem Kufi',Tahoma,sans-serif;margin:0;background:linear-gradient(160deg,var(--light),var(--gold) 50%,#8c6a2f);-webkit-background-clip:text;background-clip:text;color:transparent}
+.latin{letter-spacing:.8em;padding-left:.8em;direction:ltr;color:var(--gold);font-size:13px}
+header p{color:var(--muted);font-weight:300;font-size:18px}
+.card{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:22px;padding:24px;margin-bottom:18px;box-shadow:0 24px 60px rgba(0,0,0,.45)}
+.search{display:flex;gap:10px}
+input,button{font:inherit;color:inherit}
+input{flex:1;min-width:0;direction:ltr;background:#0d0d10;border:1px solid var(--line);border-radius:14px;padding:15px 18px;outline:0}
+input:focus{border-color:var(--gold);box-shadow:0 0 0 3px rgba(212,175,106,.15)}
+button{cursor:pointer;background:#111114;border:1px solid var(--line);border-radius:14px;padding:13px 10px;transition:.2s}
+button:hover:not(:disabled){border-color:var(--gold);color:var(--light);transform:translateY(-2px)}
+button:disabled{opacity:.45;cursor:wait}
+#go{padding-inline:28px;background:linear-gradient(135deg,var(--light),var(--gold));color:#1a1307;font-weight:700;border:0}
+#go:hover:not(:disabled){color:#000}
+#status:empty{display:none}
+#msg{margin:0;text-align:center;color:var(--light);overflow-wrap:anywhere}
+progress{width:100%;height:6px;margin-top:14px;appearance:none;border:0;border-radius:9px;overflow:hidden;background:#1c1a16}
+progress::-webkit-progress-bar{background:#1c1a16}
+progress::-webkit-progress-value{background:linear-gradient(90deg,var(--gold),var(--light))}
+progress::-moz-progress-bar{background:var(--gold)}
+img{width:100%;max-height:340px;object-fit:cover;border-radius:14px}
+h2{font-size:20px;margin:14px 0 0;line-height:1.6}
+h3{margin:0 0 16px;color:var(--gold);font:500 20px 'Reem Kufi',Tahoma,sans-serif}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+.grid button b{display:block;font-size:19px;direction:ltr}
+.grid button small{color:var(--muted)}
+footer{text-align:center;color:var(--muted);font-size:13px;margin-top:32px}
+.dev{font-size:16px;margin-bottom:8px}.dev b{color:var(--gold);font-family:'Reem Kufi',Tahoma,sans-serif}
+@media(max-width:480px){.search{flex-direction:column}.logo{font-size:56px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1 class="logo">أَوْج</h1>
+  <div class="latin">AWJ</div>
+  <p>الصق الرابط، واختر جودتك</p>
+</header>
+<form class="card search" id="form">
+  <input id="url" type="url" required placeholder="https://..." aria-label="رابط المقطع">
+  <button id="go">استخراج</button>
+</form>
+<div class="card" id="status" aria-live="polite"></div>
+<div id="result"></div>
+<footer><div class="dev">المطوّر <b>محمد فقيهي</b></div>حمّل ما تملكه أو ما يُسمح لك بتحميله</footer>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+async function post(path,data){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  const j=await r.json().catch(()=>({error:'الرابط غير صحيح'}));
+  if(!r.ok) throw Error(j.error||'حدث خطأ');
+  return j;
+}
+function add(tag,text,parent,cls){const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;parent.append(e);return e}
+function say(text){$('status').replaceChildren();if(text)add('p',text,$('status')).id='msg'}
+const busy=v=>document.querySelectorAll('button').forEach(b=>b.disabled=v);
+function group(title,items,url,kind){
+  const card=add('section','',$('result'),'card');
+  add('h3',title,card);
+  const grid=add('div','',card,'grid');
+  items.forEach(([value,label,note])=>{
+    const b=add('button','',grid);
+    add('b',label,b);add('small',note,b);
+    b.onclick=()=>start(url,kind,value);
+  });
+}
+const videoNote=h=>h>=2160?'فائقة 4K':h>=1440?'فائقة 2K':h>=1080?'عالية جدًا':h>=720?'عالية':h?'عادية':'MP4';
+$('form').onsubmit=async e=>{
+  e.preventDefault();
+  const url=$('url').value.trim();
+  $('result').replaceChildren();say('جاري الاستخراج...');busy(true);
+  try{
+    const i=await post('/api/info',{url});
+    say('');
+    const top=add('section','',$('result'),'card');
+    if(i.thumbnail) add('img','',top).src=i.thumbnail;
+    add('h2',i.title||'',top);
+    group('الفيديو',(i.heights.length?i.heights:[0]).map(h=>[h,h?h+'p':'الأفضل',videoNote(h)]),url,'video');
+    group('الصوت MP3',[[320,'ممتازة'],[256,'عالية'],[192,'جيدة'],[128,'خفيفة']].map(([q,n])=>[q,q+' kbps',n]),url,'mp3');
+  }catch(err){say(err.message)}
+  busy(false);
+};
+async function start(url,kind,quality){
+  busy(true);say('جاري التحميل...');
+  const bar=add('progress','',$('status'));bar.max=100;
+  $('status').scrollIntoView({behavior:'smooth',block:'center'});
+  try{
+    const {id}=await post('/api/download',{url,kind,quality});
+    while(true){
+      const s=await (await fetch('/api/status/'+id)).json();
+      bar.value=s.percent;
+      $('msg').textContent=s.percent>=100?'جاري التجهيز...':'جاري التحميل '+s.percent+'%';
+      if(s.status==='error') throw Error(s.error);
+      if(s.status==='done') break;
+      await new Promise(r=>setTimeout(r,700));
+    }
+    say('اكتمل التحميل ✓');
+    location.href='/api/file/'+id;
+  }catch(err){say(err.message)}
+  busy(false);
+}
+</script>
+</body>
+</html>
