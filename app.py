@@ -1,6 +1,6 @@
-import hmac, os, shutil, tempfile, threading, uuid
+import os, shutil, tempfile, threading, time, uuid
 from urllib.parse import urlparse
-from flask import Flask, Response, request, jsonify, send_file, send_from_directory, abort
+from flask import Flask, request, jsonify, send_file, send_from_directory, abort
 import yt_dlp, imageio_ffmpeg
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -13,19 +13,21 @@ if not os.path.exists(FFMPEG):
 
 app = Flask(__name__)
 HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
-PASSWORD = os.environ.get("PASSWORD")
-if HOST and not PASSWORD:
-    raise SystemExit("Set the PASSWORD environment variable")
 app.config["TRUSTED_HOSTS"] = ["localhost", "127.0.0.1"] + ([HOST] if HOST else [])
 
-@app.before_request
-def guard():
-    a = request.authorization
-    if PASSWORD and not (a and hmac.compare_digest((a.password or "").encode(), PASSWORD.encode())):
-        return Response("Login required", 401, {"WWW-Authenticate": 'Basic realm="AWJ"'})
-
 jobs = {}
-OPTS = {"noplaylist": True, "quiet": True, "no_warnings": True, "ffmpeg_location": FFMPEG}
+OPTS = {"noplaylist": True, "quiet": True, "no_warnings": True, "ffmpeg_location": FFMPEG,
+        # public server: known sites only, so visitors can't reach internal addresses
+        "allowed_extractors": ["default", "-generic"]}
+MAX_ACTIVE = 2
+MAX_BYTES = 300 * 1024 * 1024
+MAX_SECONDS = 60 * 60
+
+def cleanup():
+    for jid, j in list(jobs.items()):
+        if j["status"] != "working" and time.time() - j["time"] > 900:
+            shutil.rmtree(j["dir"], ignore_errors=True)
+            jobs.pop(jid, None)
 
 def body():
     data = request.get_json(silent=True) if request.is_json else None
@@ -54,7 +56,8 @@ def run(job, url, kind, q):
         total = d.get("total_bytes") or d.get("total_bytes_estimate")
         if d["status"] == "downloading" and total:
             job["percent"] = int(d["downloaded_bytes"] * 100 / total)
-    opts = dict(OPTS, progress_hooks=[hook],
+    opts = dict(OPTS, progress_hooks=[hook], max_filesize=MAX_BYTES,
+                match_filter=yt_dlp.utils.match_filter_func(f"!is_live & duration <=? {MAX_SECONDS}"),
                 outtmpl=os.path.join(job["dir"], "%(title).80B.%(ext)s"))
     if kind == "mp3":
         opts["format"] = "bestaudio/best"
@@ -68,6 +71,8 @@ def run(job, url, kind, q):
         with yt_dlp.YoutubeDL(opts) as y:
             y.download([url])
         files = [os.path.join(job["dir"], f) for f in os.listdir(job["dir"])]
+        if not files:
+            raise ValueError("المقطع أكبر أو أطول من الحد المسموح")
         job["file"] = max(files, key=os.path.getsize)
         job["status"] = "done"
     except Exception as e:
@@ -81,8 +86,11 @@ def download():
         q = int(d.get("quality") or 0)
     except ValueError:
         abort(400)
+    cleanup()
+    if sum(j["status"] == "working" for j in jobs.values()) >= MAX_ACTIVE:
+        return jsonify(error="الموقع مشغول، جرب بعد دقيقة"), 429
     jid = uuid.uuid4().hex
-    jobs[jid] = {"status": "working", "percent": 0, "dir": tempfile.mkdtemp()}
+    jobs[jid] = {"status": "working", "percent": 0, "time": time.time(), "dir": tempfile.mkdtemp()}
     threading.Thread(target=run, args=(jobs[jid], d["url"], kind, q), daemon=True).start()
     return jsonify(id=jid)
 
